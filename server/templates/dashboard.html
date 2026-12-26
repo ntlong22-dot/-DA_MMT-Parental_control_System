@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bảng điều khiển Phụ huynh — OGK</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+  <!-- Header -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-10">
+    <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between">
+      <div>
+        <h1 class="text-lg font-bold text-slate-900">OGK Dashboard</h1>
+        <p class="text-xs text-slate-500">Xin chào, {{ user.full_name }}</p>
+      </div>
+      <form method="post" action="/logout">
+        <button class="text-sm px-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-100">
+          Đăng xuất
+        </button>
+      </form>
+    </div>
+  </header>
+
+  <main class="max-w-6xl mx-auto px-4 py-6 space-y-6">
+    {% if not child %}
+      <div class="bg-white rounded-xl p-6 shadow-sm border">
+        Chưa có hồ sơ trẻ nào. Hãy chạy <code>python seed.py</code> trước.
+      </div>
+    {% else %}
+
+    <!-- Hàng 1: Thiết bị & Ghép đôi -->
+    <section class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <!-- Danh sách thiết bị -->
+      <div class="lg:col-span-2 bg-white rounded-xl p-5 shadow-sm border border-slate-200">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="font-semibold text-slate-800">Thiết bị của {{ child.name }}</h2>
+          <span class="text-xs text-slate-500">Policy v{{ policy.version if policy else 0 }}</span>
+        </div>
+
+        {% if devices %}
+          <div class="space-y-3">
+            {% for d in devices %}
+              <div class="border rounded-lg p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div>
+                  <div class="flex items-center gap-2">
+                    <span class="font-medium">{{ d.name }}</span>
+                    {% if d.status.value == 'needs_attention' %}
+                      <span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-amber-100 text-amber-800 border border-amber-300">
+                        ⚠ Cần chú ý (needs_attention)
+                      </span>
+                    {% elif d.status.value == 'online' %}
+                      <span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-emerald-100 text-emerald-700">
+                        ● Online
+                      </span>
+                    {% else %}
+                      <span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-slate-100 text-slate-600">
+                        {{ d.status.value }}
+                      </span>
+                    {% endif %}
+                  </div>
+                  <p class="text-xs text-slate-500 mt-1">
+                    Đã dùng hôm nay: <b>{{ (d.quota_used_sec // 60) }} phút</b> · Agent v{{ d.agent_version }}
+                  </p>
+                </div>
+
+                <!-- Lệnh khẩn (< 5 giây) -->
+                <div class="flex flex-wrap gap-2">
+                  <button onclick="sendCommand('{{ d.id }}', 'lock', {})"
+                    class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-red-600 text-white hover:bg-red-700">
+                    Khóa ngay
+                  </button>
+                  <button onclick="sendCommand('{{ d.id }}', 'unlock', {})"
+                    class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700">
+                    Mở khóa
+                  </button>
+                  <button onclick="sendCommand('{{ d.id }}', 'grant_time', {minutes: 15})"
+                    class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700">
+                    +15 phút
+                  </button>
+                </div>
+              </div>
+            {% endfor %}
+          </div>
+        {% else %}
+          <p class="text-sm text-slate-500">Chưa có thiết bị nào được ghép đôi.</p>
+        {% endif %}
+      </div>
+
+      <!-- Tạo mã ghép đôi 8 ký tự -->
+      <div class="bg-white rounded-xl p-5 shadow-sm border border-slate-200 flex flex-col justify-between">
+        <div>
+          <h2 class="font-semibold text-slate-800 mb-2">Ghép đôi thiết bị mới</h2>
+          <p class="text-xs text-slate-500 mb-4">
+            Mã có 8 ký tự, dùng 1 lần và hết hạn sau 10 phút.
+          </p>
+          <div id="pairingResult" class="hidden mb-3 rounded-lg bg-blue-50 border border-blue-200 p-3 text-center">
+            <div id="pairingCode" class="text-2xl font-mono font-bold tracking-widest text-blue-700"></div>
+            <div id="pairingExp" class="text-xs text-blue-600 mt-1"></div>
+          </div>
+        </div>
+        <button onclick="createPairingCode()"
+          class="w-full py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold">
+          Tạo mã ghép đôi
+        </button>
+      </div>
+    </section>
+
+    <!-- Hàng 2: Báo cáo hôm nay & Duyệt yêu cầu -->
+    <section class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <div class="lg:col-span-2 bg-white rounded-xl p-5 shadow-sm border border-slate-200">
+        <h2 class="font-semibold text-slate-800 mb-3">Báo cáo hôm nay ({{ today_str }})</h2>
+        <div class="grid grid-cols-2 gap-3 mb-4">
+          <div class="bg-slate-50 rounded-lg p-3">
+            <div class="text-xs text-slate-500">Tổng thời lượng</div>
+            <div id="statDuration" class="text-xl font-bold text-slate-800">—</div>
+          </div>
+          <div class="bg-slate-50 rounded-lg p-3">
+            <div class="text-xs text-slate-500">Số lần bị chặn</div>
+            <div id="statBlocked" class="text-xl font-bold text-red-600">—</div>
+          </div>
+        </div>
+        <div class="h-48">
+          <canvas id="topAppsChart"></canvas>
+        </div>
+      </div>
+
+      <div class="bg-white rounded-xl p-5 shadow-sm border border-slate-200">
+        <h2 class="font-semibold text-slate-800 mb-3">Yêu cầu xin thêm giờ</h2>
+        <div class="space-y-2 max-h-64 overflow-y-auto">
+          {% for r in unlock_requests %}
+            <div class="border rounded-lg p-2.5 text-sm">
+              <div class="flex justify-between">
+                <span class="font-medium">+{{ r.requested_minutes }} phút</span>
+                <span class="text-xs px-2 py-0.5 rounded bg-slate-100">{{ r.status.value }}</span>
+              </div>
+              {% if r.reason %}
+                <p class="text-xs text-slate-500 mt-1">{{ r.reason }}</p>
+              {% endif %}
+              {% if r.status.value == 'pending' %}
+                <div class="flex gap-2 mt-2">
+                  <button onclick="decideRequest('{{ r.id }}', 'approved', Number('{{ r.requested_minutes }}'))"
+                    class="flex-1 py-1 text-xs rounded bg-emerald-600 text-white hover:bg-emerald-700">
+                    Duyệt
+                    </button>
+                  <button onclick="decideRequest('{{ r.id }}', 'denied', 0)"
+                    class="flex-1 py-1 text-xs rounded bg-slate-200 hover:bg-slate-300">
+                    Từ chối
+                  </button>
+                </div>
+              {% endif %}
+            </div>
+          {% else %}
+            <p class="text-xs text-slate-500">Không có yêu cầu nào.</p>
+          {% endfor %}
+        </div>
+      </div>
+    </section>
+
+    <!-- Hàng 3: Cấu hình Policy -->
+    <section class="bg-white rounded-xl p-5 shadow-sm border border-slate-200">
+      <h2 class="font-semibold text-slate-800 mb-3">Cấu hình chính sách (Ký Ed25519 tự động)</h2>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Quota ngày thường (phút)</label>
+          <input id="weekdayQuota" type="number" min="1" max="720"
+            value="{{ (policy.payload.daily_quota_sec.weekday // 60) if policy else 90 }}"
+            class="w-full rounded-lg border px-3 py-2 text-sm" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">Quota cuối tuần (phút)</label>
+          <input id="weekendQuota" type="number" min="1" max="720"
+            value="{{ (policy.payload.daily_quota_sec.weekend // 60) if policy else 120 }}"
+            class="w-full rounded-lg border px-3 py-2 text-sm" />
+        </div>
+        <div class="flex items-end">
+          <label class="flex items-center gap-2 text-sm pb-2">
+            <input id="safesearch" type="checkbox" checked class="rounded" />
+            Ép SafeSearch công cụ tìm kiếm
+          </label>
+        </div>
+      </div>
+
+      <div class="mb-4">
+        <label class="block text-xs font-medium text-slate-600 mb-1">
+          Danh sách tên miền bị chặn (mỗi dòng 1 miền, dùng miền thử nghiệm an toàn)
+        </label>
+        <textarea id="blockedDomains" rows="3" class="w-full rounded-lg border px-3 py-2 text-sm font-mono">{% if policy %}{% for r in policy.payload.domains.rules %}{{ r.domain }}
+{% endfor %}{% endif %}</textarea>
+      </div>
+
+      <button onclick="savePolicy()"
+        class="px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold">
+        Lưu &amp; Ký chính sách mới
+      </button>
+    </section>
+
+    <!-- Hàng 4: Nhật ký kiểm toán & Xóa dữ liệu -->
+    <section class="bg-white rounded-xl p-5 shadow-sm border border-slate-200">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
+        <h2 class="font-semibold text-slate-800">Nhật ký kiểm toán (Trẻ được quyền xem)</h2>
+        <button onclick="wipeChildData()"
+          class="text-xs px-3 py-1.5 rounded-lg border border-red-300 text-red-700 hover:bg-red-50">
+          Xóa toàn bộ dữ liệu của con tôi
+        </button>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-xs text-left">
+          <thead class="text-slate-500 border-b">
+            <tr>
+              <th class="py-2 pr-3">Thời gian</th>
+              <th class="py-2 pr-3">Hành động</th>
+              <th class="py-2 pr-3">Vai trò</th>
+              <th class="py-2 pr-3">IP</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y">
+            {% for l in audit_logs %}
+              <tr>
+                <td class="py-2 pr-3 font-mono">{{ l.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+                <td class="py-2 pr-3 font-medium">{{ l.action }}</td>
+                <td class="py-2 pr-3">{{ l.actor_role }}</td>
+                <td class="py-2 pr-3 font-mono">{{ l.ip_address }}</td>
+              </tr>
+            {% else %}
+              <tr><td colspan="4" class="py-3 text-slate-400">Chưa có nhật ký.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+    {% endif %}
+  </main>
+
+  <script>
+    const CSRF_TOKEN = "{{ csrf_token }}";
+    const CHILD_ID = "{{ child.id if child else '' }}";
+    const TODAY = "{{ today_str }}";
+    const CURRENT_DAYS = JSON.parse('{{ (policy.payload.weekly_schedule.days | tojson) if policy else "[]" }}');
+
+    async function apiFetch(url, method = "GET", body = null) {
+      const headers = { "X-CSRF-Token": CSRF_TOKEN };
+      if (body !== null) headers["Content-Type"] = "application/json";
+      const res = await fetch(url, {
+        method,
+        headers,
+        body: body !== null ? JSON.stringify(body) : null,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error?.message || "Lỗi yêu cầu");
+      return data;
+    }
+
+    async function createPairingCode() {
+      try {
+        const data = await apiFetch("/api/v1/parent/pairing-codes", "POST", { child_id: CHILD_ID });
+        document.getElementById("pairingResult").classList.remove("hidden");
+        document.getElementById("pairingCode").textContent = data.pairing_code;
+        document.getElementById("pairingExp").textContent = "Hết hạn lúc: " + data.expires_at;
+      } catch (e) { alert(e.message); }
+    }
+
+    async function sendCommand(deviceId, type, parameters) {
+      try {
+        await apiFetch(`/api/v1/parent/devices/${deviceId}/commands`, "POST", { type, parameters });
+        alert(`Đã gửi lệnh "${type}"!`);
+      } catch (e) { alert(e.message); }
+    }
+
+    async function decideRequest(reqId, decision, minutes) {
+      try {
+        await apiFetch(`/api/v1/parent/unlock-requests/${reqId}/decision`, "POST", {
+          decision,
+          grant_minutes: minutes,
+        });
+        location.reload();
+      } catch (e) { alert(e.message); }
+    }
+
+    async function savePolicy() {
+      try {
+        const domains = document.getElementById("blockedDomains").value
+          .split("\n").map(s => s.trim()).filter(Boolean);
+        await apiFetch(`/api/v1/parent/children/${CHILD_ID}/policy`, "PUT", {
+          weekday_quota_min: parseInt(document.getElementById("weekdayQuota").value, 10),
+          weekend_quota_min: parseInt(document.getElementById("weekendQuota").value, 10),
+          schedule_days: Array.isArray(CURRENT_DAYS) && CURRENT_DAYS.length === 7
+            ? CURRENT_DAYS
+            : Array(7).fill("1".repeat(48)),
+          blocked_domains: domains,
+          safesearch: document.getElementById("safesearch").checked,
+        });
+        alert("Đã lưu và ký chính sách Ed25519 mới!");
+        location.reload();
+      } catch (e) { alert(e.message); }
+    }
+
+    async function wipeChildData() {
+      if (!confirm("Bạn chắc chắn muốn xóa toàn bộ dữ liệu trên server và xếp hàng lệnh xóa cache trên máy trẻ?")) return;
+      try {
+        const res = await apiFetch(`/api/v1/parent/children/${CHILD_ID}/data`, "DELETE");
+        alert(`Đã xóa ${res.server_events_deleted} sự kiện, thu hồi ${res.devices_revoked} thiết bị.`);
+        location.reload();
+      } catch (e) { alert(e.message); }
+    }
+
+    async function loadDailyReport() {
+      if (!CHILD_ID) return;
+      try {
+        const data = await apiFetch(`/api/v1/parent/children/${CHILD_ID}/reports/daily?date=${TODAY}`);
+        document.getElementById("statDuration").textContent = Math.round(data.total_duration_sec / 60) + " phút";
+        document.getElementById("statBlocked").textContent = data.blocked_count;
+
+        const labels = data.top_apps.map(a => a.subject);
+        const values = data.top_apps.map(a => Math.round(a.duration_sec / 60));
+        new Chart(document.getElementById("topAppsChart"), {
+          type: "bar",
+          data: {
+            labels: labels.length ? labels : ["Chưa có dữ liệu"],
+            datasets: [{ label: "Phút sử dụng", data: values.length ? values : [0], backgroundColor: "#2563eb" }],
+          },
+          options: { responsive: true, maintainAspectRatio: false },
+        });
+      } catch (e) {}
+    }
+
+    loadDailyReport();
+  </script>
+</body>
+</html>
