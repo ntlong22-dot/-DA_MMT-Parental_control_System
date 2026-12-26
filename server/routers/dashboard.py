@@ -18,7 +18,8 @@ from errors import APIError
 
 router = APIRouter(tags=["Dashboard UI"])
 
-TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
+# Trỏ ra thư mục /dashboard ở gốc repo (ngang hàng với /server)
+TEMPLATES_DIR = Path(__file__).resolve().parent.parent.parent / "dashboard"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
 
