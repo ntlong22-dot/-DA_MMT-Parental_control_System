@@ -9,3 +9,5 @@ __pycache__/
 dist/
 build/
 *.egg-info/
+server/keys/private.pem
+server/certs/server.key
